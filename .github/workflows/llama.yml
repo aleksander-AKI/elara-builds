@@ -1,0 +1,71 @@
+name: llama.cpp
+
+# Builds llama.cpp's server from its source at one of its release tags, for each generation of NVIDIA
+# card and for the processor alone (build/llama.sh), then publishes the archives as a release of this
+# repository, with their SHA-256 (build/publish.sh). Started by hand: Actions, llama.cpp, Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: llama.cpp release tag to build, such as b13209
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llama-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    # Built on Ubuntu 22.04, the programs run on 22.04 and newer.
+    container: ubuntu:22.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cpu, sm61, sm75, sm86, sm89, sm120]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        env:
+          TAG: ${{ inputs.tag }}
+          VARIANT: ${{ matrix.variant }}
+        run: bash build/llama.sh --tag "$TAG" --variant "$VARIANT" --out dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.variant }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          # The archives are compressed already.
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: bash build/publish.sh --tag "$TAG" dist
