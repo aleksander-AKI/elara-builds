@@ -28,8 +28,9 @@ the workflow run.
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-Elara does not go by `SHA256SUMS`: it checks an archive against the SHA-256 it took when it was given
-that release, so a release never changes once it is published.
+Elara does not go by `SHA256SUMS`, which lives in the same release as the archives: each version of
+Elara names the SHA-256 of every archive it uses, taken when the release was published, and refuses an
+archive that has changed since.
 
 ## Building
 
