@@ -1,0 +1,117 @@
+name: Elara for Windows
+
+# Builds Elara's Setup for Windows (deploy/windows/elara.iss in her own repository): the Windows app, her
+# source for WSL2, and the script that sets her brain up there. Her repository is private: the workflow
+# reads it with the owner's token (the secret ELARA_SOURCE_TOKEN), and publishes Setup only encrypted
+# with the owner's passphrase (the secret ELARA_RELEASE_KEY), as a 7-Zip archive whose very file names
+# are encrypted too. Neither her source nor her app leaves this workflow in the clear.
+# Started by hand: Actions, Elara for Windows, Run workflow, with the commit of hers to build.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Elara's commit, or branch, to build
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elara-windows-${{ inputs.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  build:
+    name: Setup.exe
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - name: The owner's secrets are there
+        shell: bash
+        env:
+          SOURCE_TOKEN: ${{ secrets.ELARA_SOURCE_TOKEN }}
+          RELEASE_KEY: ${{ secrets.ELARA_RELEASE_KEY }}
+        run: |
+          if [[ -z $SOURCE_TOKEN ]]; then
+            echo "::error::Set the secret ELARA_SOURCE_TOKEN: a fine-grained token that reads aleksander-AKI/elara's contents, and nothing else."
+            exit 1
+          fi
+          if ((${#RELEASE_KEY} < 20)); then
+            echo "::error::Set the secret ELARA_RELEASE_KEY: a passphrase of 20 characters or more, which you keep to open what is built."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Elara's source
+        uses: actions/checkout@v7
+        with:
+          repository: aleksander-AKI/elara
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.ELARA_SOURCE_TOKEN }}
+          path: elara
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: The Windows app
+        working-directory: elara/app
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: Her source, for WSL
+        shell: bash
+        working-directory: elara
+        run: |
+          git archive --format=tar.gz -o ../elara-src.tar.gz HEAD
+          echo "COMMIT=$(git rev-parse --short=12 HEAD)" >>"$GITHUB_ENV"
+          echo "VERSION=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' app/pubspec.yaml)" >>"$GITHUB_ENV"
+
+      - name: Setup.exe, with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y | Out-Null
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          & $iscc /Q "/DAppVersion=$env:VERSION" "/DAppDir=$PWD\elara\app\build\windows\x64\runner\Release" `
+            "/DSource=$PWD\elara-src.tar.gz" "/DOutputDir=$PWD\dist" elara\deploy\windows\elara.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Encrypted with the owner's passphrase
+        shell: pwsh
+        env:
+          RELEASE_KEY: ${{ secrets.ELARA_RELEASE_KEY }}
+        run: |
+          $setup = "dist\Elara-Setup-$env:VERSION.exe"
+          $archive = "dist\Elara-Setup-$env:VERSION-$env:COMMIT.7z"
+          # AES-256, the names inside it encrypted too (-mhe).
+          & 7z a -t7z -mhe=on "-p$env:RELEASE_KEY" $archive $setup | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item $setup
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          Set-Content -Path dist\SHA256SUMS -Value "$hash  $(Split-Path -Leaf $archive)" -Encoding ascii
+
+      - name: Published, encrypted
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "elara-windows-$COMMIT" dist/*.7z dist/SHA256SUMS --prerelease \
+            --title "Elara for Windows $VERSION ($COMMIT), encrypted" \
+            --notes "Elara's Setup for Windows, encrypted with the owner's passphrase: open it with 7-Zip. Built from Elara's commit $COMMIT by this repository's workflow."

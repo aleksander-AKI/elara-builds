@@ -42,6 +42,23 @@ variant at a time:
 build/llama.sh --tag b13209 --variant sm61
 ```
 
+## Elara for Windows
+
+The workflow Elara for Windows builds Elara's Setup for Windows from her own repository, which is private:
+it reads it with the owner's token, and publishes Setup only as a 7-Zip archive encrypted with the
+owner's passphrase, its file names encrypted too. Neither her source nor her app is published in the
+clear: a release `elara-windows-<commit>` holds the archive and its SHA-256, and only the passphrase
+opens it.
+
+It needs two secrets of this repository (Settings, Secrets and variables, Actions):
+
+| Secret | What |
+|---|---|
+| `ELARA_SOURCE_TOKEN` | A fine-grained token that reads the contents of aleksander-AKI/elara, and nothing else |
+| `ELARA_RELEASE_KEY` | A passphrase of 20 characters or more, kept by the owner, that opens what is built |
+
+In GitHub: Actions, Elara for Windows, Run workflow, with Elara's commit or branch.
+
 ## Licences
 
 The scripts here are under the MIT licence (`LICENSE`). llama.cpp is under the MIT licence: its
